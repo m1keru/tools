@@ -130,10 +130,10 @@ curl -x "ПРОКСИ" -o /dev/null -w '%{speed_download} байт/с\n' 'https:
 ## Администратору: что выдать
 
 ```sh
-./ansibles user add ИМЯ      # отдельный пользователь: его можно отозвать
-./ansibles render            # затем переустановить все узлы, чтобы они его узнали
+./ansibles legacy user add ИМЯ      # отдельный пользователь: его можно отозвать
+./ansibles legacy render            # затем переустановить все узлы, чтобы они его узнали
 ```
 
 Передайте папку `out/clients/ИМЯ/` целиком и назовите версию Xray: она
-записана в `ansibles show`. Отзыв: `./ansibles user rm ИМЯ`, `render`,
+записана в `ansibles legacy show`. Отзыв: `./ansibles legacy user rm ИМЯ`, `render`,
 переустановка узлов.

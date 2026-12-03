@@ -312,7 +312,7 @@ func TestRotateUpstreamKeepsRelayKeys(t *testing.T) {
 	}
 	before := *st.node("ru1")
 
-	if err := run([]string{"node", "rotate", "-state", path, "-name", "ru1", "-upstream", "fi1,nl1"}); err != nil {
+	if err := run([]string{"legacy", "node", "rotate", "-state", path, "-name", "ru1", "-upstream", "fi1,nl1"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadState(path)
@@ -329,11 +329,11 @@ func TestRotateUpstreamKeepsRelayKeys(t *testing.T) {
 
 	// An exit turned into a relay would leave clients with profiles for a
 	// node that no longer exits anywhere.
-	err = run([]string{"node", "rotate", "-state", path, "-name", "nl1", "-upstream", "fi1"})
+	err = run([]string{"legacy", "node", "rotate", "-state", path, "-name", "nl1", "-upstream", "fi1"})
 	if err == nil || !strings.Contains(err.Error(), "is an exit") {
 		t.Errorf("exit given an upstream: err = %v", err)
 	}
-	if err := run([]string{"node", "rotate", "-state", path, "-name", "ru1", "-upstream", "fi1,gone"}); err == nil {
+	if err := run([]string{"legacy", "node", "rotate", "-state", path, "-name", "ru1", "-upstream", "fi1,gone"}); err == nil {
 		t.Error("an upstream that does not exist was accepted")
 	}
 }

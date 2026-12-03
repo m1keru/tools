@@ -66,20 +66,24 @@
 
 ## Быстрый старт
 
-Нужны Go 1.22+ на своей машине и два VPS с Debian или Ubuntu.
+Команды в этом README — `ansibles legacy …`: так работают нынешние узлы, пока
+они не переведены на новую самостоятельную сеть (этап 3 в
+[дизайне](docs/superpowers/specs/2026-11-17-auto-update-design.md)).
+
+Нужны Go 1.27+ на своей машине и два VPS с Debian или Ubuntu.
 
 ```sh
 cd ansibles && go build -o ansibles .
 
-./ansibles init
-./ansibles node add -name nl1 -addr 203.0.113.10 -target www.example.org:443
-./ansibles node add -name fi1 -addr 198.51.100.7 -target cdn.example.net:443
-./ansibles render
+./ansibles legacy init
+./ansibles legacy node add -name nl1 -addr 203.0.113.10 -target www.example.org:443
+./ansibles legacy node add -name fi1 -addr 198.51.100.7 -target cdn.example.net:443
+./ansibles legacy render
 
 ssh root@203.0.113.10 'bash -s' < out/nodes/nl1/install.sh
 ssh root@198.51.100.7 'bash -s' < out/nodes/fi1/install.sh
 
-./ansibles probe          # из своей сети, с выключенным VPN
+./ansibles legacy probe          # из своей сети, с выключенным VPN
 ```
 
 `obhod.json` и каталог `out/` содержат приватные ключи. Оба в `.gitignore`;
@@ -127,7 +131,7 @@ ssh ПОЛЬЗОВАТЕЛЬ@СЕРВЕР 'bash -s' < scripts/recon.sh
 
 Он покажет, запустится ли Xray на этом ядре, какие порты заняты и чем, и
 дотягивается ли хост до GitHub. Если 443 занят, задайте узлу другие порты:
-`ansibles node add ... -xhttp-port 8443 -vision-port 9443 -hy2-port 0`. На
+`ansibles legacy node add ... -xhttp-port 8443 -vision-port 9443 -hy2-port 0`. На
 старых системах (systemd младше 229 или ядро младше 4.3) узлу доступны только
 порты выше 1024.
 
@@ -164,7 +168,7 @@ Systemd не обязателен. На старых Debian с sysvinit узел
 
 **Хостер.** Два узла в разных странах и разных ASN, у небольших провайдеров.
 Крупные (в отчётах называют Hetzner, DigitalOcean, OVH) чаще других попадают
-под заморозку по объёму. Сразу после установки запустите `ansibles probe`:
+под заморозку по объёму. Сразу после установки запустите `ansibles legacy probe`:
 вердикт `VOLUME_FREEZE` означает, что адрес уже в списке и узел надо
 переносить, пока действует возврат денег.
 
@@ -177,7 +181,7 @@ Systemd не обязателен. На старых Debian с sysvinit узел
   `curl -sI --tlsv1.3 --http2 https://ИМЯ`;
 - в TLS 1.3 принимает обмен ключами X25519: другого REALITY не умеет. Сайт,
   который берёт только P-256, проходит проверку `curl`, но каждый клиент
-  получает от узла `tls: invalid server key share`. `ansibles node add` и
+  получает от узла `tls: invalid server key share`. `ansibles legacy node add` и
   `node rotate` проверяют это сами и предупреждают; вручную:
   `openssl s_client -connect ИМЯ:443 -tls1_3 -groups X25519 </dev/null`;
 - в имени нет `vpn`, `proxy`, `node` и подобного; это не google, microsoft или
@@ -197,7 +201,7 @@ Systemd не обязателен. На старых Debian с sysvinit узел
 - Российские сайты направляйте мимо туннеля (в конфигах для компьютера это
   уже сделано; в мобильном приложении включите соответствующее правило
   маршрутизации).
-- Отпечаток задаётся командой `ansibles set -fp ...`, по умолчанию `firefox`.
+- Отпечаток задаётся командой `ansibles legacy set -fp ...`, по умолчанию `firefox`.
   На ядре Xray v26.11.9 и новее годится и `chrome`: там он обновлён до
   Chrome 155.
 
@@ -234,9 +238,9 @@ Systemd не обязателен. На старых Debian с sysvinit узел
 ## Диагностика
 
 ```sh
-./ansibles probe                 # все узлы
-./ansibles probe -burst nl1      # дополнительно проверить правило всплеска
-./ansibles probe -path /static/app.js nl1
+./ansibles legacy probe                 # все узлы
+./ansibles legacy probe -burst nl1      # дополнительно проверить правило всплеска
+./ansibles legacy probe -path /static/app.js nl1
 ```
 
 Проба не говорит ни на одном туннельном протоколе. Обычный TLS-клиент, не
@@ -264,22 +268,22 @@ Systemd не обязателен. На старых Debian с sysvinit узел
 
 ```sh
 # Адрес узла заблокирован: новый IP, новые ключи.
-./ansibles node rotate -name nl1 -addr 203.0.113.99 -rekey
+./ansibles legacy node rotate -name nl1 -addr 203.0.113.99 -rekey
 
 # Сайт-цель перестал подходить.
-./ansibles node rotate -name nl1 -target other.example.org:443
+./ansibles legacy node rotate -name nl1 -target other.example.org:443
 
 # Утёк клиентский конфиг или потерян телефон.
-./ansibles user rm anna            # и переустановить узлы
+./ansibles legacy user rm anna            # и переустановить узлы
 
 # Новый человек.
-./ansibles user add anna
+./ansibles legacy user add anna
 
 # Новая версия Xray на серверах.
-./ansibles set -xray v26.11.9
+./ansibles legacy set -xray v26.11.9
 ```
 
-После любой команды: `./ansibles render` и повторный запуск `install.sh` на
+После любой команды: `./ansibles legacy render` и повторный запуск `install.sh` на
 затронутых узлах; утилита называет, на каких. Установщик сначала проверяет
 новый конфиг командой `xray run -test` и не трогает работающий сервис, если
 проверка не прошла. Если сервис с новым конфигом не поднялся, установщик сам
@@ -294,9 +298,9 @@ Systemd не обязателен. На старых Debian с sysvinit узел
 ## Relay для белых списков
 
 ```sh
-./ansibles node add -name ru1 -addr РОССИЙСКИЙ_IP -target российский-сайт.example:443 \
+./ansibles legacy node add -name ru1 -addr РОССИЙСКИЙ_IP -target российский-сайт.example:443 \
     -upstream nl1 -hy2-port 0
-./ansibles render
+./ansibles legacy render
 # переустановить nl1 (на нём появилась учётная запись relay) и установить ru1
 ```
 
@@ -310,7 +314,7 @@ Relay принимает клиентов на российском адресе
 делать при этом нечего, на телефоне так же, как на компьютере. Когда первый
 выход оживает, relay возвращается на него, и адрес выхода у клиента меняется
 ещё раз. Выходы работающего relay меняет
-`./ansibles node rotate -name ru1 -upstream nl1,fi1`: ключи relay остаются
+`./ansibles legacy node rotate -name ru1 -upstream nl1,fi1`: ключи relay остаются
 прежними, клиентам менять нечего, переустановить надо relay и каждый выход,
 который добавили или убрали.
 
@@ -406,7 +410,7 @@ relay обслуживает российские назначения сам, �
   пользователем; российские направления проходят через него по XHTTP и Vision
   (тогда relay обслуживал их сам, теперь это делает только relay с
   `-allow-ru`);
-- `ansibles probe` из российской сети дал `IP_BLOCKED` для адреса, который
+- `ansibles legacy probe` из российской сети дал `IP_BLOCKED` для адреса, который
   действительно недоступен из России, и `CLEAN` для российского входа.
 
 Проверено на настоящих серверах (16.11.2026):
@@ -420,7 +424,7 @@ relay обслуживает российские назначения сам, �
   порты; `--open-firewall --from АДРЕС` открывает их только этому адресу: с
   него узел доступен, с двух других адресов нет. Повторная установка без этих
   флагов оставляет правила на месте;
-- `ansibles probe` из российской сети до нового выхода: `CLEAN`;
+- `ansibles legacy probe` из российской сети до нового выхода: `CLEAN`;
 - relay с двумя выходами, первый из которых из России недоступен: relay сам
   пошёл через второй, и клиент, закреплённый за relay, работал с первого
   запроса и все три минуты наблюдения. Смена выходов работающего relay

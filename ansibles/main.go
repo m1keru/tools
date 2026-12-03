@@ -16,23 +16,32 @@ import (
 	"github.com/m1keru/tools/ansibles/internal/target"
 )
 
-const usage = `ansibles: несколько независимых транспортов на нескольких узлах, одна точка управления.
+const usage = `ansibles: сеть узлов обхода блокировок, одна точка управления.
 
-  ansibles init                      создать состояние (obhod.json) с пользователем "me"
-  ansibles user add ИМЯ | rm ИМЯ     добавить или отозвать пользователя
-  ansibles node add -name N -addr IP -target САЙТ:443 [-upstream EXIT[,EXIT]] ...
-                                     добавить выходной узел, а с -upstream: relay перед ним
-  ansibles node rotate -name N [-addr IP] [-target САЙТ:443] [-upstream EXIT[,EXIT]] [-rekey]
-                                     сменить адрес, сайт-цель, выходы relay или все ключи узла
-  ansibles node rm ИМЯ               удалить узел
-  ansibles set [-fp F] [-xray V]     отпечаток TLS клиентов, версия Xray на серверах
-  ansibles show                      узлы и пользователи, без секретов
-  ansibles render [-out DIR]         собрать установщики серверов и клиентские конфиги
-  ansibles probe [-burst] [УЗЕЛ...]  проверить узлы из этой сети и назвать тип блокировки
+Новая сеть:
+  ansibles version                          версия программы
 
-Файл состояния: флаг -state или переменная OBHOD_STATE, по умолчанию ./obhod.json.
+legacy — нынешние узлы, до их перевода на новую сеть:
+  ansibles legacy init                      создать состояние (obhod.json) с пользователем "me"
+  ansibles legacy user add ИМЯ | rm ИМЯ     добавить или отозвать пользователя
+  ansibles legacy node add -name N -addr IP -target САЙТ:443 [-upstream EXIT[,EXIT]] ...
+                                            добавить выходной узел, а с -upstream: relay перед ним
+  ansibles legacy node rotate -name N [-addr IP] [-target САЙТ:443] [-upstream EXIT[,EXIT]] [-rekey]
+                                            сменить адрес, сайт-цель, выходы relay или все ключи узла
+  ansibles legacy node rm ИМЯ               удалить узел
+  ansibles legacy set [-fp F] [-xray V]     отпечаток TLS клиентов, версия Xray на серверах
+  ansibles legacy show                      узлы и пользователи, без секретов
+  ansibles legacy render [-out DIR]         собрать установщики серверов и клиентские конфиги
+  ansibles legacy probe [-burst] [УЗЕЛ...]  проверить узлы из этой сети и назвать тип блокировки
+
+Файл состояния legacy: флаг -state или переменная OBHOD_STATE, по умолчанию ./obhod.json.
 В нём приватные ключи: не кладите его в git. Подробности: README.md.
 `
+
+// legacyCommands serve today's nodes until they move to the new network.
+var legacyCommands = map[string]bool{
+	"init": true, "user": true, "node": true, "set": true, "show": true, "render": true, "probe": true,
+}
 
 // version is set at build time by scripts/build.sh.
 var version = "dev"
@@ -63,6 +72,25 @@ func run(args []string) error {
 	case "version":
 		fmt.Println(version)
 		return nil
+	case "legacy":
+		return runLegacy(rest)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
+	}
+	if legacyCommands[cmd] {
+		return fmt.Errorf("эта команда теперь `ansibles legacy %s`", strings.Join(args, " "))
+	}
+	return fmt.Errorf("unknown command %q; run `ansibles help`", cmd)
+}
+
+func runLegacy(args []string) error {
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
 	case "init":
 		return cmdInit(rest)
 	case "user":
@@ -77,11 +105,8 @@ func run(args []string) error {
 		return cmdRender(rest)
 	case "probe":
 		return cmdProbe(rest)
-	case "help", "-h", "--help":
-		fmt.Print(usage)
-		return nil
 	}
-	return fmt.Errorf("unknown command %q; run `ansibles help`", cmd)
+	return fmt.Errorf("unknown legacy command %q; run `ansibles help`", cmd)
 }
 
 func cmdInit(args []string) error {
@@ -103,20 +128,20 @@ func cmdInit(args []string) error {
 	if err := st.save(*path); err != nil {
 		return err
 	}
-	fmt.Printf("создан %s (права 0600). Дальше: ansibles node add -name ... -addr ... -target ...\n", *path)
+	fmt.Printf("создан %s (права 0600). Дальше: ansibles legacy node add -name ... -addr ... -target ...\n", *path)
 	return nil
 }
 
 func cmdUser(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: ansibles user add NAME | ansibles user rm NAME")
+		return errors.New("usage: ansibles legacy user add NAME | ansibles legacy user rm NAME")
 	}
 	fs, path := newFlags("user")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: ansibles user add NAME | ansibles user rm NAME")
+		return errors.New("usage: ansibles legacy user add NAME | ansibles legacy user rm NAME")
 	}
 	name := fs.Arg(0)
 	st, err := loadState(*path)
@@ -150,14 +175,14 @@ func cmdUser(args []string) error {
 	if err := st.save(*path); err != nil {
 		return err
 	}
-	fmt.Println("готово. Список пользователей зашит в конфиг каждого узла: выполните ansibles render")
+	fmt.Println("готово. Список пользователей зашит в конфиг каждого узла: выполните ansibles legacy render")
 	fmt.Println("и перезапустите install.sh на всех узлах, иначе изменение не подействует.")
 	return nil
 }
 
 func cmdNode(args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: ansibles node add|rotate|rm ...")
+		return errors.New("usage: ansibles legacy node add|rotate|rm ...")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -195,7 +220,7 @@ func cmdNode(args []string) error {
 			return err
 		}
 		warnTarget(n)
-		fmt.Printf("узел %s добавлен. Дальше: ansibles render, затем install.sh на сервере.\n", n.Name)
+		fmt.Printf("узел %s добавлен. Дальше: ansibles legacy render, затем install.sh на сервере.\n", n.Name)
 		if n.IsRelay() {
 			fmt.Printf("Relay получает свою учётную запись на выходах %s: переустановите и их.\n", n.Upstream)
 		}
@@ -267,10 +292,10 @@ func cmdNode(args []string) error {
 		}
 		if *addr == "" && *target == "" && *sni == "" && !*rekey {
 			// Only the relay's exits changed: what clients hold stays valid.
-			fmt.Println("Выполните ansibles render. Клиентам менять нечего.")
+			fmt.Println("Выполните ansibles legacy render. Клиентам менять нечего.")
 			return nil
 		}
-		fmt.Printf("узел %s изменён. Выполните ansibles render, переустановите узел и раздайте клиентам новые ссылки.\n", n.Name)
+		fmt.Printf("узел %s изменён. Выполните ansibles legacy render, переустановите узел и раздайте клиентам новые ссылки.\n", n.Name)
 		if rs := st.relaysOf(n.Name); len(rs) > 0 {
 			var names []string
 			for _, r := range rs {
@@ -286,7 +311,7 @@ func cmdNode(args []string) error {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return errors.New("usage: ansibles node rm NAME")
+			return errors.New("usage: ansibles legacy node rm NAME")
 		}
 		name := fs.Arg(0)
 		st, err := loadState(*path)
@@ -297,7 +322,7 @@ func cmdNode(args []string) error {
 			return fmt.Errorf("no node %q", name)
 		}
 		if rs := st.relaysOf(name); len(rs) > 0 {
-			return fmt.Errorf("node %q is an exit of relay %q; drop it from the relay first: ansibles node rotate -name %s -upstream <other exits>", name, rs[0].Name, rs[0].Name)
+			return fmt.Errorf("node %q is an exit of relay %q; drop it from the relay first: ansibles legacy node rotate -name %s -upstream <other exits>", name, rs[0].Name, rs[0].Name)
 		}
 		var keep []*Node
 		for _, n := range st.Nodes {
@@ -350,7 +375,7 @@ func cmdSet(args []string) error {
 	if err := st.save(*path); err != nil {
 		return err
 	}
-	fmt.Println("готово. Выполните ansibles render; отпечаток меняет клиентские конфиги, версия Xray: установщики.")
+	fmt.Println("готово. Выполните ansibles legacy render; отпечаток меняет клиентские конфиги, версия Xray: установщики.")
 	return nil
 }
 
