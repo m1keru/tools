@@ -34,6 +34,9 @@ const usage = `ansibles: несколько независимых трансп�
 В нём приватные ключи: не кладите его в git. Подробности: README.md.
 `
 
+// version is set at build time by scripts/build.sh.
+var version = "dev"
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "ansibles:", err)
@@ -57,6 +60,9 @@ func run(args []string) error {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "version":
+		fmt.Println(version)
+		return nil
 	case "init":
 		return cmdInit(rest)
 	case "user":

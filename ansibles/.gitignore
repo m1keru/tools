@@ -4,3 +4,4 @@ obhod.json.tmp
 out/
 # Собранный бинарник.
 /ansibles
+dist/
