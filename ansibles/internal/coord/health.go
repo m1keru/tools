@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log"
 	"net"
 	"path/filepath"
 	"sort"
@@ -41,6 +42,7 @@ type Health struct {
 
 	mu    sync.Mutex
 	nodes map[string]*nodeHealth
+	save  sync.Mutex // the status file has two writers: reports and checks
 }
 
 func NewHealth(a alert.Sender) *Health {
@@ -76,32 +78,52 @@ func (h *Health) Seen(r Report) {
 	n.Version, n.MapVersion, n.RosterVersion, n.LastSeen = r.Version, r.MapVersion, r.RosterVersion, h.Now()
 }
 
-// Tick sends what changed since the last call.
+// Tick tells the owner what changed. A change counts only once its message
+// is sent: a failed send is tried again on the next tick.
 func (h *Health) Tick() {
 	h.mu.Lock()
-	var msgs []string
+	defer h.mu.Unlock() // shortcut: sends under the lock; fine for one owner and a few nodes
 	now := h.Now()
+	since := func(n *nodeHealth) string { return n.failingSince.UTC().Format("2006-01-02 15:04") }
 	for _, n := range h.nodes {
+		var msg string
+		var apply func()
 		switch {
 		case !n.Down && !n.failingSince.IsZero() && now.Sub(n.failingSince) >= h.DownAfter:
-			n.Down, n.alertedAt = true, now
-			msgs = append(msgs, fmt.Sprintf("Узел %s упал: из-за границы недоступен с %s UTC. Чините у хостера.",
-				n.Node, n.failingSince.UTC().Format("2006-01-02 15:04")))
+			msg = fmt.Sprintf("Узел %s упал: из-за границы недоступен с %s UTC. Чините у хостера.", n.Node, since(n))
+			apply = func() { n.Down, n.alertedAt = true, now }
 		case n.Down && n.failingSince.IsZero():
-			n.Down = false
-			msgs = append(msgs, fmt.Sprintf("Узел %s снова доступен.", n.Node))
+			msg = fmt.Sprintf("Узел %s снова доступен.", n.Node)
+			apply = func() { n.Down = false }
 		case n.Down && now.Sub(n.alertedAt) >= h.Remind:
-			n.alertedAt = now
-			msgs = append(msgs, fmt.Sprintf("Узел %s всё ещё недоступен, с %s UTC.",
-				n.Node, n.failingSince.UTC().Format("2006-01-02 15:04")))
+			msg = fmt.Sprintf("Узел %s всё ещё недоступен, с %s UTC.", n.Node, since(n))
+			apply = func() { n.alertedAt = now }
+		default:
+			continue
 		}
+		if h.Alert != nil {
+			if err := h.Alert.Send(msg); err != nil {
+				log.Printf("алерт не ушёл, повторю: %v", err)
+				continue
+			}
+		}
+		apply()
 	}
-	h.mu.Unlock()
-	if h.Alert == nil {
-		return
+}
+
+// Keep forgets nodes that are no longer in the map, so a removed node
+// stops being reported and reminded about.
+func (h *Health) Keep(names []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	keep := map[string]bool{}
+	for _, n := range names {
+		keep[n] = true
 	}
-	for _, m := range msgs {
-		h.Alert.Send(m) // a lost alert comes back with the daily reminder
+	for n := range h.nodes {
+		if !keep[n] {
+			delete(h.nodes, n)
+		}
 	}
 }
 
@@ -135,17 +157,31 @@ func Alive(ctx context.Context, addr, serverName string) error {
 func RunChecks(ctx context.Context, s Store, h *Health, every time.Duration) {
 	for {
 		if m, _, err := s.Open(); err == nil {
+			var names []string
+			for _, n := range m.Nodes {
+				names = append(names, n.Name)
+			}
+			h.Keep(names)
 			for _, n := range m.Nodes {
 				d := n.Disguises[0]
 				h.Observe(n.Name, Alive(ctx, net.JoinHostPort(n.Address, strconv.Itoa(d.Port)), d.ServerName) == nil)
 			}
 			h.Tick()
-			writeJSON(filepath.Join(s.Dir, healthFile), h.Snapshot())
+			h.Save(s.Dir)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
 		}
+	}
+}
+
+// Save writes what Snapshot returns next to the store, for `coord status`.
+func (h *Health) Save(dir string) {
+	h.save.Lock()
+	defer h.save.Unlock()
+	if err := writeJSON(filepath.Join(dir, healthFile), h.Snapshot()); err != nil {
+		log.Printf("состояние узлов не записано: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -222,5 +223,74 @@ func TestHealthSingleFailureNoAlert(t *testing.T) {
 	}
 	if out.count() != 0 {
 		t.Errorf("alternating checks for a day gave %d alerts: %q", out.count(), out.msgs)
+	}
+}
+
+// node add waits for the coordinator to see a node; the status file must
+// show a report as soon as it arrives, not at the next round of checks.
+func TestHealthReportWritesStatusAtOnce(t *testing.T) {
+	s, _ := newStore(t)
+	h := (&Server{Store: s, Health: NewHealth(nil)}).Handler()
+	b, _ := json.Marshal(Report{Node: "b", Version: "v7"})
+	req := httptest.NewRequest("POST", "/v1/health", bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+uuidB)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	var got []NodeStatus
+	if err := readJSON(s.Dir+"/health.json", &got); err != nil || len(got) != 1 || got[0].Version != "v7" {
+		t.Errorf("status file %+v (%v), want b at v7", got, err)
+	}
+}
+
+func TestHealthForgetsRemovedNodes(t *testing.T) {
+	out := &sent{}
+	h := NewHealth(out)
+	now, advance := clock(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	h.Now = now
+	h.Observe("b", false)
+	advance(6 * time.Minute)
+	h.Observe("b", false)
+	h.Tick()
+	h.Keep([]string{"a"})
+	advance(25 * time.Hour)
+	h.Tick()
+	if out.count() != 1 {
+		t.Errorf("%d alerts, want only the first one: b is out of the map", out.count())
+	}
+	for _, n := range h.Snapshot() {
+		if n.Node == "b" {
+			t.Error("b is still in the status")
+		}
+	}
+}
+
+type flaky struct {
+	sent
+	fail int
+}
+
+func (f *flaky) Send(m string) error {
+	if f.fail > 0 {
+		f.fail--
+		return errors.New("telegram down")
+	}
+	return f.sent.Send(m)
+}
+
+func TestHealthRetriesFailedAlert(t *testing.T) {
+	out := &flaky{fail: 1}
+	h := NewHealth(out)
+	now, advance := clock(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	h.Now = now
+	h.Observe("b", false)
+	advance(5 * time.Minute)
+	h.Observe("b", false)
+	h.Tick()
+	if out.count() != 0 {
+		t.Fatal("the failed send counted")
+	}
+	advance(time.Minute)
+	h.Tick()
+	if out.count() != 1 {
+		t.Errorf("after a failed send: %d alerts, want the alert on the next tick", out.count())
 	}
 }

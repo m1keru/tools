@@ -98,5 +98,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Health.Seen(rep)
+	// Written now, not at the next round of checks: node add waits on it.
+	s.Health.Save(s.Store.Dir)
 	w.WriteHeader(http.StatusNoContent)
 }
