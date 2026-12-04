@@ -28,6 +28,7 @@ const usage = `ansibles: сеть узлов обхода блокировок, 
   ansibles node rm ИМЯ                      убрать узел из сети (сам VPS удаляете у хостера)
   ansibles user add ИМЯ | rm ИМЯ            добавить или отозвать человека
   ansibles status                           что видит координатор
+  ansibles upgrade                          новая программа из dist/ на все узлы по одному, с откатом
   ansibles alert set -token-file F -chat ID Telegram-бот для алертов (шлёт пробное сообщение)
   ansibles version                          версия программы
   ansibles node init -name N -role exit|entry -addr IP -ports P1,P2,P3 -targets S1,S2,...
@@ -97,6 +98,8 @@ func run(args []string) error {
 		return admin.UserCommand(rest[0], rest[1:])
 	case "status":
 		return admin.StatusCommand(rest)
+	case "upgrade":
+		return admin.UpgradeCommand(rest)
 	case "alert":
 		if len(rest) == 0 || rest[0] != "set" {
 			return errors.New("usage: ansibles alert set -token-file ФАЙЛ -chat НОМЕР")
