@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/m1keru/tools/ansibles/internal/admin"
 	"github.com/m1keru/tools/ansibles/internal/keys"
 	"github.com/m1keru/tools/ansibles/internal/node"
 	"github.com/m1keru/tools/ansibles/internal/target"
@@ -19,7 +20,15 @@ import (
 
 const usage = `ansibles: сеть узлов обхода блокировок, одна точка управления.
 
-Новая сеть:
+Новая сеть (на ноутбуке, из каталога ansibles, состояние в network.json):
+  ansibles init                             создать network.json: ключ подписи владельца и человек me
+  ansibles node add -name N -role exit|entry -addr IP -ssh USER@HOST [-coordinator] [-hoster H | -targets S,..]
+                    [-upstream E,..] [-entries-only] [-open-firewall] [-ssh-pass-file F]
+                                            поставить VPS в сеть одной командой
+  ansibles node rm ИМЯ                      убрать узел из сети (сам VPS удаляете у хостера)
+  ansibles user add ИМЯ | rm ИМЯ            добавить или отозвать человека
+  ansibles status                           что видит координатор
+  ansibles alert set -token-file F -chat ID Telegram-бот для алертов (шлёт пробное сообщение)
   ansibles version                          версия программы
   ansibles node init -name N -role exit|entry -addr IP -ports P1,P2,P3 -targets S1,S2,...
                                             на сервере: создать ключи и маскировки узла (зовёт node add)
@@ -45,7 +54,7 @@ legacy — нынешние узлы, до их перевода на новую
 
 // legacyCommands serve today's nodes until they move to the new network.
 var legacyCommands = map[string]bool{
-	"init": true, "user": true, "node": true, "set": true, "show": true, "render": true, "probe": true,
+	"node": true, "set": true, "show": true, "render": true, "probe": true,
 }
 
 // version is set at build time by scripts/build.sh.
@@ -79,12 +88,28 @@ func run(args []string) error {
 		return nil
 	case "legacy":
 		return runLegacy(rest)
+	case "init":
+		return admin.InitCommand(rest)
+	case "user":
+		if len(rest) == 0 {
+			return errors.New("usage: ansibles user add|rm ИМЯ")
+		}
+		return admin.UserCommand(rest[0], rest[1:])
+	case "status":
+		return admin.StatusCommand(rest)
+	case "alert":
+		if len(rest) == 0 || rest[0] != "set" {
+			return errors.New("usage: ansibles alert set -token-file ФАЙЛ -chat НОМЕР")
+		}
+		return admin.AlertCommand(rest[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
 	}
 	if cmd == "node" && len(rest) > 0 {
 		switch rest[0] {
+		case "add", "rm":
+			return admin.NodeCommand(rest[0], rest[1:])
 		case "init":
 			return node.InitCommand(rest[1:], os.Stdout, func(t, sni string) string { return target.Problem(t, sni, 8*time.Second) })
 		case "run":
