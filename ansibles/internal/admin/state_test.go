@@ -132,3 +132,16 @@ func TestOrderSitesPrefersUnused(t *testing.T) {
 		t.Errorf("order %v", got)
 	}
 }
+
+// sudo on many VPSes prints warnings to stderr; what a command prints to
+// stdout is what gets parsed, so the two must not mix.
+func TestOSExecKeepsStderrOutOfOutput(t *testing.T) {
+	out, err := osExec("sh", []string{"-c", "echo '{\"a\":1}'; echo 'sudo: unable to resolve host x' >&2"}, nil)
+	if err != nil || string(out) != "{\"a\":1}\n" {
+		t.Errorf("out %q, err %v, want only stdout", out, err)
+	}
+	_, err = osExec("sh", []string{"-c", "echo 'cannot install' >&2; exit 1"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "cannot install") {
+		t.Errorf("a failure must carry stderr in its error: %v", err)
+	}
+}

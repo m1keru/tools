@@ -49,7 +49,8 @@ func (s SystemSSH) Run(t Target, cmd string, stdin []byte) ([]byte, error) {
 		out, err = run(name, args, stdin)
 		// Some hosts now and then refuse a correct password; anything else
 		// is not worth a second try.
-		if err == nil || !bytes.Contains(out, []byte("Permission denied")) || try == retries {
+		denied := bytes.Contains(out, []byte("Permission denied")) || (err != nil && strings.Contains(err.Error(), "Permission denied"))
+		if err == nil || !denied || try == retries {
 			break
 		}
 		time.Sleep(pause)
@@ -60,12 +61,20 @@ func (s SystemSSH) Run(t Target, cmd string, stdin []byte) ([]byte, error) {
 	return out, nil
 }
 
+// osExec returns what the command printed to stdout; stderr goes only into
+// the error. sudo on many hosts warns on stderr, and stdout gets parsed.
 func osExec(name string, args []string, stdin []byte) ([]byte, error) {
 	c := exec.Command(name, args...)
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}
-	return c.CombinedOutput()
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		return out, fmt.Errorf("%v: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return out, nil
 }
 
 // Root runs cmd as root: as is when the login user is root, through
