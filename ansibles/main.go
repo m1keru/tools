@@ -23,6 +23,8 @@ const usage = `ansibles: сеть узлов обхода блокировок, 
   ansibles version                          версия программы
   ansibles node init -name N -role exit|entry -addr IP -ports P1,P2,P3 -targets S1,S2,...
                                             на сервере: создать ключи и маскировки узла (зовёт node add)
+  ansibles node run | node seed            на сервере: служба узла; принять первую карту (зовёт node add)
+  ansibles coord put | coord status [-json] на узле координатора: принять карту и список людей; состояние сети
 
 legacy — нынешние узлы, до их перевода на новую сеть:
   ansibles legacy init                      создать состояние (obhod.json) с пользователем "me"
@@ -81,8 +83,23 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
-	if cmd == "node" && len(rest) > 0 && rest[0] == "init" {
-		return node.InitCommand(rest[1:], os.Stdout, func(t, sni string) string { return target.Problem(t, sni, 8*time.Second) })
+	if cmd == "node" && len(rest) > 0 {
+		switch rest[0] {
+		case "init":
+			return node.InitCommand(rest[1:], os.Stdout, func(t, sni string) string { return target.Problem(t, sni, 8*time.Second) })
+		case "run":
+			return node.RunCommand(rest[1:], version)
+		case "seed":
+			return node.SeedCommand(rest[1:], os.Stdin)
+		}
+	}
+	if cmd == "coord" && len(rest) > 0 {
+		switch rest[0] {
+		case "put":
+			return node.CoordPutCommand(rest[1:], os.Stdin)
+		case "status":
+			return node.CoordStatusCommand(rest[1:], os.Stdout, time.Now())
+		}
 	}
 	if legacyCommands[cmd] {
 		return fmt.Errorf("эта команда теперь `ansibles legacy %s`", strings.Join(args, " "))
