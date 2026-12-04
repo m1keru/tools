@@ -32,12 +32,8 @@ func RunCommand(args []string, version string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	r := &Runner{Paths: *p, Version: version}
-	if tg, err := alert.Load(filepath.Join(p.Etc, telegramFile)); err == nil {
-		r.Alert = tg
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	// Entries never get a bot file; exits get it at node add or alert set.
+	r := &Runner{Paths: *p, Version: version, Alert: alert.File(filepath.Join(p.Etc, telegramFile))}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := r.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -153,4 +149,25 @@ func CoordStatusCommand(args []string, out io.Writer, now time.Time) error {
 		fmt.Fprintf(out, "  %-10s %-16s карта %d, список %d, %s%s\n", n.Node, n.Version, n.MapVersion, n.RosterVersion, seen, down)
 	}
 	return nil
+}
+
+// TelegramCommand is `ansibles node telegram`: `alert set` gives a running
+// exit the bot; the node reads it at its next alert, without a restart.
+func TelegramCommand(args []string, in io.Reader) error {
+	fs, p := pathFlags("node telegram")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var tg alert.Telegram
+	if err := json.NewDecoder(in).Decode(&tg); err != nil {
+		return err
+	}
+	if tg.Token == "" || tg.ChatID == "" {
+		return errors.New("нужны token и chat_id")
+	}
+	b, err := json.Marshal(tg)
+	if err != nil {
+		return err
+	}
+	return writeKeptRaw(filepath.Join(p.Etc, telegramFile), b, 0o640)
 }

@@ -64,3 +64,22 @@ func Load(path string) (Telegram, error) {
 	}
 	return t, nil
 }
+
+// ErrNoBot means this node has no bot: entries never get one, exits get it
+// from `alert set`. An alert waiting on it is kept and sent once it comes.
+var ErrNoBot = errors.New("бот для алертов не задан")
+
+// File reads the bot from its file at every send, so a bot set after the
+// node started reaches it without a restart.
+type File string
+
+func (f File) Send(text string) error {
+	t, err := Load(string(f))
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNoBot
+	}
+	if err != nil {
+		return err
+	}
+	return t.Send(text)
+}

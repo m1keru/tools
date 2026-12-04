@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,5 +50,12 @@ func TestLoad(t *testing.T) {
 	tg, err := Load(p)
 	if err != nil || tg.Token != "1:a" || tg.ChatID != "7" {
 		t.Fatalf("Load: %+v, %v", tg, err)
+	}
+}
+
+func TestFileWithoutBotIsErrNoBot(t *testing.T) {
+	err := File(filepath.Join(t.TempDir(), "telegram.json")).Send("x")
+	if !errors.Is(err, ErrNoBot) {
+		t.Errorf("no bot file: %v, want ErrNoBot", err)
 	}
 }

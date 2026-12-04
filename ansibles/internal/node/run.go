@@ -28,6 +28,10 @@ import (
 	"github.com/m1keru/tools/ansibles/internal/xraycore"
 )
 
+// errCoreDown: neither the new config nor the old one started. The process
+// ends so the service manager starts it again from what it kept.
+var errCoreDown = errors.New("ядро Xray не поднялось ни на новом, ни на прежнем конфиге")
+
 // Paths are the node's directories: Etc for keys, Var for what changes.
 type Paths struct{ Etc, Var string }
 
@@ -112,7 +116,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.inst, err = r.Start(r.cfg); err != nil {
 		return err
 	}
-	defer func() { r.inst.Close() }()
+	defer func() {
+		if r.inst != nil {
+			r.inst.Close()
+		}
+	}()
 	if self := r.m.Node(r.Self); self != nil && self.Coordinator {
 		if err := r.serveCoordinator(ctx); err != nil {
 			return err
@@ -120,6 +128,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	for {
 		err := r.poll(ctx)
+		if errors.Is(err, errCoreDown) {
+			return err
+		}
 		if err != nil && ctx.Err() == nil {
 			log.Printf("координатор: %v", err)
 		}
@@ -210,6 +221,9 @@ func (r *Runner) poll(ctx context.Context) error {
 		return fmt.Errorf("координатор ответил %s", resp.Status)
 	}
 	if err := r.apply(got.Map, got.Roster); err != nil {
+		if errors.Is(err, errCoreDown) {
+			return err
+		}
 		log.Print(err)
 	}
 
@@ -247,7 +261,7 @@ func (r *Runner) apply(ms, rs *netmap.Signed) error {
 	}
 	if err != nil {
 		r.badMap, r.badRos = m.Version, ro.Version
-		return fmt.Errorf("карта %d и список людей %d не поднялись, работаю на прежних: %v", m.Version, ro.Version, err)
+		return fmt.Errorf("карта %d и список людей %d не поднялись, работаю на прежних: %w", m.Version, ro.Version, err)
 	}
 	// Kept only once the core runs on them.
 	if ms != nil {
@@ -275,7 +289,8 @@ func (r *Runner) restart(cfg []byte) error {
 	}
 	back, err2 := r.Start(r.cfg)
 	if err2 != nil {
-		return fmt.Errorf("%v; прежний конфиг тоже не поднялся: %v", err, err2)
+		r.inst = nil
+		return fmt.Errorf("%w: %v; прежний конфиг тоже не поднялся: %v", errCoreDown, err, err2)
 	}
 	r.inst = back
 	return err
@@ -297,9 +312,14 @@ func (r *Runner) coordContact(now time.Time, ok bool) {
 	if !r.lostAlerted.IsZero() && now.Sub(r.lostAlerted) < 24*time.Hour {
 		return
 	}
+	if err := r.Alert.Send(fmt.Sprintf("Узел %s: нет связи с координатором с %s UTC. Узлы работают на последней карте, но сеть не перестраивается.",
+		r.Self, r.lastContact.UTC().Format("2006-01-02 15:04"))); err != nil {
+		if !errors.Is(err, alert.ErrNoBot) {
+			log.Printf("алерт не ушёл, повторю: %v", err)
+		}
+		return // tried again on the next poll
+	}
 	r.lostAlerted = now
-	r.Alert.Send(fmt.Sprintf("Узел %s: нет связи с координатором с %s UTC. Узлы работают на последней карте, но сеть не перестраивается.",
-		r.Self, r.lastContact.UTC().Format("2006-01-02 15:04")))
 }
 
 func (r *Runner) serveCoordinator(ctx context.Context) error {

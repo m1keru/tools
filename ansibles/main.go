@@ -119,6 +119,8 @@ func run(args []string) error {
 			return node.RunCommand(rest[1:], version)
 		case "seed":
 			return node.SeedCommand(rest[1:], os.Stdin)
+		case "telegram":
+			return node.TelegramCommand(rest[1:], os.Stdin)
 		}
 	}
 	if cmd == "coord" && len(rest) > 0 {

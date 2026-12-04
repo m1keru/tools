@@ -36,11 +36,12 @@ type fixture struct {
 	m      netmap.Map
 	coord  *httptest.Server
 
-	mu      sync.Mutex
-	started [][]byte
-	closed  int
-	failAt  int // Start call (1-based) that fails; 0 means none
-	noCoord bool
+	mu       sync.Mutex
+	started  [][]byte
+	closed   int
+	failAt   int // Start call (1-based) that fails; 0 means none
+	failFrom int // every Start call from this one on fails
+	noCoord  bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -151,7 +152,7 @@ func (f *fixture) start(cfg []byte) (xraycore.Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, cfg)
-	if len(f.started) == f.failAt {
+	if len(f.started) == f.failAt || (f.failFrom > 0 && len(f.started) >= f.failFrom) {
 		return nil, errors.New("bad config")
 	}
 	return fakeInst{f}, nil
@@ -371,4 +372,48 @@ func TestCoordStatusJSON(t *testing.T) {
 	if st.MapVersion != 1 || st.RosterVersion != 1 || len(st.Nodes) != 1 || st.Nodes[0].Version != "v1" {
 		t.Errorf("status %+v", st)
 	}
+}
+
+// With neither the new nor the old config starting, staying alive helps
+// nobody: the service manager restarts the node from what it kept.
+func TestRunExitsWhenNoCoreStarts(t *testing.T) {
+	f := newFixture(t)
+	f.failFrom = 2
+	m := f.m
+	m.Version = 2
+	if err := f.store.Put(f.sign(m, f.roster(2, true))); err != nil {
+		t.Fatal(err)
+	}
+	done := f.run(context.Background())
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Run ended without an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run kept going with no core")
+	}
+}
+
+func TestExitRetriesFailedCoordAlert(t *testing.T) {
+	out := &failingOnce{}
+	r := &Runner{CoordLostAfter: 10 * time.Minute, Alert: out, Self: "b"}
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r.coordContact(t0, true)
+	r.coordContact(t0.Add(10*time.Minute), false)
+	r.coordContact(t0.Add(11*time.Minute), false)
+	if out.sent != 1 {
+		t.Errorf("%d alerts delivered, want the failed one sent on the next poll", out.sent)
+	}
+}
+
+type failingOnce struct{ tries, sent int }
+
+func (f *failingOnce) Send(string) error {
+	f.tries++
+	if f.tries == 1 {
+		return errors.New("telegram down")
+	}
+	f.sent++
+	return nil
 }

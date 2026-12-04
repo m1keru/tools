@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -103,7 +104,9 @@ func (h *Health) Tick() {
 		}
 		if h.Alert != nil {
 			if err := h.Alert.Send(msg); err != nil {
-				log.Printf("алерт не ушёл, повторю: %v", err)
+				if !errors.Is(err, alert.ErrNoBot) {
+					log.Printf("алерт не ушёл, повторю: %v", err)
+				}
 				continue
 			}
 		}
