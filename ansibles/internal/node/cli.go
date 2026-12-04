@@ -80,25 +80,36 @@ func CoordPutCommand(args []string, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := storeDir(s.Dir, p.Var); err != nil {
 		return err
 	}
-	if err := s.Put(d.Map, d.Roster); err != nil {
-		return err
-	}
-	// Run as root over ssh; the coordinator itself reads as the service user.
-	for _, f := range []string{s.Dir, filepath.Join(s.Dir, mapCache), filepath.Join(s.Dir, rosterCache)} {
-		chownLike(f, p.Var)
-	}
-	return nil
+	return s.Put(d.Map, d.Roster)
 }
 
-func chownLike(path, like string) {
-	if fi, err := os.Stat(like); err == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			os.Chown(path, int(st.Uid), int(st.Gid))
+// storeDir makes the coordinator's directory once, owned like var: root runs
+// coord put, the coordinator reads and writes there as the service user. A
+// link in its place would send root's writes elsewhere, so it is refused.
+func storeDir(dir, like string) error {
+	fi, err := os.Lstat(dir)
+	switch {
+	case err == nil && fi.IsDir():
+		return nil
+	case err == nil:
+		return fmt.Errorf("%s не каталог", dir)
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 {
+		if fi, err := os.Stat(like); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				return os.Lchown(dir, int(st.Uid), int(st.Gid))
+			}
 		}
 	}
+	return nil
 }
 
 // Status is what `coord status -json` prints.

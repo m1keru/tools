@@ -18,11 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/m1keru/tools/ansibles/internal/alert"
 	"github.com/m1keru/tools/ansibles/internal/coord"
+	"github.com/m1keru/tools/ansibles/internal/fsutil"
 	"github.com/m1keru/tools/ansibles/internal/netmap"
 	"github.com/m1keru/tools/ansibles/internal/xcfg"
 	"github.com/m1keru/tools/ansibles/internal/xraycore"
@@ -383,18 +383,8 @@ func writeKept(path string, v any) error {
 	return writeKeptRaw(path, b, 0o640)
 }
 
-// writeKeptRaw replaces the file in one step and gives it the owner and
-// group of its directory: commands run as root over ssh, the service as
-// its own user.
+// writeKeptRaw: commands run as root over ssh, the service as its own user;
+// the file takes its directory's owner and nothing planted there redirects it.
 func writeKeptRaw(path string, b []byte, mode os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
-		return err
-	}
-	if fi, err := os.Stat(filepath.Dir(path)); err == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			os.Chown(tmp, int(st.Uid), int(st.Gid)) // fails harmlessly when not root
-		}
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(path, b, mode)
 }

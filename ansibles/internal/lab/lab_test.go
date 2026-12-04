@@ -30,7 +30,12 @@ type sender struct {
 	msgs []string
 }
 
-func (s *sender) Send(m string) error { s.Lock(); defer s.Unlock(); s.msgs = append(s.msgs, m); return nil }
+func (s *sender) Send(m string) error {
+	s.Lock()
+	defer s.Unlock()
+	s.msgs = append(s.msgs, m)
+	return nil
+}
 
 func (s *sender) about(name, word string) int {
 	s.Lock()

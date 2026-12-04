@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/m1keru/tools/ansibles/internal/fsutil"
 	"github.com/m1keru/tools/ansibles/internal/keys"
 	"github.com/m1keru/tools/ansibles/internal/netmap"
 	"github.com/m1keru/tools/ansibles/internal/xcfg"
@@ -174,9 +175,5 @@ func writeJSON(path string, v any, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsutil.WriteFile(path, b, mode)
 }
