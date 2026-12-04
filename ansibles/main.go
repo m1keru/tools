@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/m1keru/tools/ansibles/internal/keys"
+	"github.com/m1keru/tools/ansibles/internal/node"
 	"github.com/m1keru/tools/ansibles/internal/target"
 )
 
@@ -20,6 +21,8 @@ const usage = `ansibles: сеть узлов обхода блокировок, 
 
 Новая сеть:
   ansibles version                          версия программы
+  ansibles node init -name N -role exit|entry -addr IP -ports P1,P2,P3 -targets S1,S2,...
+                                            на сервере: создать ключи и маскировки узла (зовёт node add)
 
 legacy — нынешние узлы, до их перевода на новую сеть:
   ansibles legacy init                      создать состояние (obhod.json) с пользователем "me"
@@ -77,6 +80,9 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	}
+	if cmd == "node" && len(rest) > 0 && rest[0] == "init" {
+		return node.InitCommand(rest[1:], os.Stdout, func(t, sni string) string { return target.Problem(t, sni, 8*time.Second) })
 	}
 	if legacyCommands[cmd] {
 		return fmt.Errorf("эта команда теперь `ansibles legacy %s`", strings.Join(args, " "))
