@@ -252,7 +252,7 @@ func TestEntryAddRefreshesEntriesOnlyExits(t *testing.T) {
 	}
 	refreshed := false
 	for _, c := range f.calls {
-		if c.host == "root@203.0.113.2" && strings.Contains(c.cmd, "--open-firewall --from 192.0.2.7") {
+		if c.host == "root@203.0.113.2" && strings.Contains(c.cmd, "--open-firewall --from") && strings.Contains(c.cmd, "192.0.2.7") {
 			refreshed = true
 		}
 	}
@@ -267,7 +267,16 @@ func TestPushBumpsAboveCoordinatorVersions(t *testing.T) {
 	addFirst(t, e, f)
 	f.coordMap, f.coordRos = 9, 4
 	e.State.Map.Version, e.State.Roster.Version = 3, 2
-	if err := UserAdd(e, "anna"); err != nil {
+	// A network.json older than the network: pushing it would drop what was
+	// added since, so it takes -force.
+	if err := UserAdd(e, "anna"); err == nil || !strings.Contains(err.Error(), "-force") {
+		t.Fatalf("a stale laptop pushed: %v", err)
+	}
+	if f.coordMap != 9 {
+		t.Fatal("the coordinator got the stale state")
+	}
+	e.Force = true
+	if err := UserAdd(e, "bob"); err != nil {
 		t.Fatal(err)
 	}
 	if f.coordMap != 10 || f.coordRos != 5 {
@@ -336,4 +345,124 @@ func TestAlertSetSendsTestMessage(t *testing.T) {
 
 func coordNode(name string, v int64) coord.NodeStatus {
 	return coord.NodeStatus{Node: name, MapVersion: v, LastSeen: time.Now()}
+}
+
+func TestEntriesOnlyLetsInCoordinator(t *testing.T) {
+	f := &fakeHosts{t: t}
+	e := env(t, f)
+	addFirst(t, e, f)
+	f.prepare("b", netmap.RoleExit, "203.0.113.2", false)
+	o := exitOpts("b", "203.0.113.2", false)
+	o.EntriesOnly, o.Host.Flags = true, []string{"--open-firewall"}
+	if err := NodeAdd(e, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c.host == "root@203.0.113.2" && strings.Contains(c.cmd, "--from") && !strings.Contains(c.cmd, "203.0.113.1") {
+			t.Errorf("b lets in %q without the coordinator, which checks it", c.cmd)
+		}
+	}
+	co := exitOpts("c", "203.0.113.3", true)
+	co.EntriesOnly = true
+	if err := (Env{State: &State{Map: netmap.Map{}}}).checkAdd(co); err == nil {
+		t.Error("an entries-only coordinator was accepted")
+	}
+}
+
+func TestEntryAddOpensExitsBeforeWaiting(t *testing.T) {
+	f := &fakeHosts{t: t}
+	e := env(t, f)
+	addFirst(t, e, f)
+	f.prepare("b", netmap.RoleExit, "203.0.113.2", false)
+	o := exitOpts("b", "203.0.113.2", false)
+	o.EntriesOnly, o.Host.Flags = true, []string{"--open-firewall"}
+	if err := NodeAdd(e, o); err != nil {
+		t.Fatal(err)
+	}
+	f.prepare("r", netmap.RoleEntry, "192.0.2.7", false)
+	f.calls = nil
+	if err := NodeAdd(e, NodeAddOpts{Name: "r", Role: netmap.RoleEntry, Address: "192.0.2.7", Host: Host{SSH: "root@192.0.2.7"}, Hoster: "lab", Upstreams: []string{"b"}}); err != nil {
+		t.Fatal(err)
+	}
+	opened, started := -1, -1
+	for i, c := range f.calls {
+		if c.host == "root@203.0.113.2" && strings.Contains(c.cmd, "192.0.2.7") && opened < 0 {
+			opened = i
+		}
+		if c.host == "root@192.0.2.7" && strings.Contains(c.cmd, "--start") {
+			started = i
+		}
+	}
+	if opened < 0 || started < 0 || opened > started {
+		t.Errorf("exit b opened for the entry at call %d, the entry started at %d: it must be let in first", opened, started)
+	}
+}
+
+func TestNodeAddChecksInputsFirst(t *testing.T) {
+	for _, o := range []NodeAddOpts{
+		{Name: "De-5", Role: netmap.RoleExit, Address: "203.0.113.1", Host: Host{SSH: "root@h"}, Coordinator: true},
+		{Name: "a", Role: netmap.RoleExit, Address: "203.0.113.1; reboot", Host: Host{SSH: "root@h"}, Coordinator: true},
+	} {
+		f := &fakeHosts{t: t}
+		e := env(t, f)
+		if err := NodeAdd(e, o); err == nil {
+			t.Errorf("%+v accepted", o)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%s: hosts touched before the inputs were checked: %v", o.Name, f.cmds())
+		}
+	}
+	f := &fakeHosts{t: t}
+	e := env(t, f)
+	addFirst(t, e, f)
+	f.calls = nil
+	if err := NodeAdd(e, NodeAddOpts{Name: "r", Role: netmap.RoleEntry, Address: "192.0.2.7", Host: Host{SSH: "root@r"}, Upstreams: []string{"zz"}}); err == nil || len(f.calls) != 0 {
+		t.Errorf("unknown upstream: err=%v calls=%v", err, f.cmds())
+	}
+}
+
+func TestNodeAddIgnoresWhatHostClaims(t *testing.T) {
+	f := &fakeHosts{t: t}
+	e := env(t, f)
+	addFirst(t, e, f)
+	f.prepare("b", netmap.RoleExit, "203.0.113.2", false)
+	lie := f.nodes["b"]
+	lie.Node.Role, lie.Node.Address, lie.Node.Name = netmap.RoleEntry, "198.51.100.66", "zz"
+	f.nodes["b"] = lie
+	if err := NodeAdd(e, exitOpts("b", "203.0.113.2", false)); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.State.Map.Node("b"); n == nil || n.Role != netmap.RoleExit || n.Address != "203.0.113.2" {
+		t.Errorf("the map took the host's word: %+v", n)
+	}
+	f.prepare("c", netmap.RoleExit, "203.0.113.3", false)
+	odd := f.nodes["c"]
+	odd.Node.Disguises[0].Port = 22
+	f.nodes["c"] = odd
+	if err := NodeAdd(e, exitOpts("c", "203.0.113.3", false)); err == nil || !strings.Contains(err.Error(), "порт") {
+		t.Errorf("a node on ports it was not given: %v", err)
+	}
+}
+
+func TestAlertSetReachesExits(t *testing.T) {
+	f := &fakeHosts{t: t}
+	e := env(t, f)
+	addFirst(t, e, f)
+	f.prepare("r", netmap.RoleEntry, "192.0.2.7", false)
+	if err := NodeAdd(e, NodeAddOpts{Name: "r", Role: netmap.RoleEntry, Address: "192.0.2.7", Host: Host{SSH: "root@192.0.2.7"}, Hoster: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	if err := AlertSet(e, alert.Telegram{Token: "1:x", ChatID: "7"}, &fakeSender{}); err != nil {
+		t.Fatal(err)
+	}
+	var hosts []string
+	for _, c := range f.calls {
+		if strings.Contains(c.cmd, "node telegram") {
+			hosts = append(hosts, c.host)
+		}
+	}
+	if fmt.Sprint(hosts) != "[root@203.0.113.1]" {
+		t.Errorf("the bot went to %v, want only the exit", hosts)
+	}
 }

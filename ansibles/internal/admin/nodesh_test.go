@@ -123,7 +123,20 @@ case "$1" in -ltn) %s: ;; esac`, listen.String()))
 		}
 		fake("iptables", fmt.Sprintf(`case "$1 $2" in "-S INPUT") printf '%%s\n'%s ;; *) exit 1 ;; esac`, q.String()))
 	}
-	cmd := exec.Command(bash, append([]string{scriptPath, "--check"}, args...)...)
+	if len(args) == 0 || !strings.HasPrefix(args[0], "--verify") {
+		args = append([]string{"--check"}, args...)
+	}
+	for _, tool := range []string{"cp", "mktemp", "cut", "rm", "mkdir"} {
+		if real, err := exec.LookPath(tool); err == nil {
+			os.Symlink(real, filepath.Join(bin, tool))
+		}
+	}
+	if real, err := exec.LookPath("sha256sum"); err == nil {
+		os.Symlink(real, filepath.Join(bin, "sha256sum"))
+	} else if real, err := exec.LookPath("shasum"); err == nil {
+		fake("sha256sum", real+` -a 256 "$@"`)
+	}
+	cmd := exec.Command(bash, append([]string{scriptPath}, args...)...)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
@@ -299,5 +312,20 @@ func TestInitArgsAreQuoted(t *testing.T) {
 	}
 	if !strings.Contains(string(script), `INIT_ARGS=('-name' 'de5' '-targets' 'a.example:443,it'\''s.example:443')`) {
 		t.Errorf("init args not quoted for bash:\n%s", regexp.MustCompile(`INIT_ARGS=.*`).Find(script))
+	}
+}
+
+// Files arrive in /tmp as the login user. Root installs only a copy that
+// it made itself and that matches the sums computed on the laptop.
+func TestUploadIsVerified(t *testing.T) {
+	up := t.TempDir()
+	os.WriteFile(filepath.Join(up, "ansibles"), []byte("good"), 0o644)
+	v := NodeSh{Node: "de5", Upload: up, Sums: map[string]string{"ansibles": sha256hex([]byte("good"))}}
+	if out, ok := preflight(t, v, modernHost(), "--verify-upload"); !ok || !strings.Contains(out, "upload verified") {
+		t.Fatalf("a good upload: ok=%v\n%s", ok, out)
+	}
+	os.WriteFile(filepath.Join(up, "ansibles"), []byte("swapped"), 0o644)
+	if out, ok := preflight(t, v, modernHost(), "--verify-upload"); ok || !strings.Contains(out, "checksum") {
+		t.Errorf("a swapped program passed: ok=%v\n%s", ok, out)
 	}
 }

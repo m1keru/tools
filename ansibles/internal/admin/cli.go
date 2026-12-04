@@ -62,6 +62,7 @@ func InitCommand(args []string) error {
 func NodeCommand(sub string, args []string) error {
 	fs := flag.NewFlagSet("node "+sub, flag.ContinueOnError)
 	path := stateFlag(fs)
+	force := forceFlag(fs)
 	if sub == "rm" {
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -73,6 +74,7 @@ func NodeCommand(sub string, args []string) error {
 		if err != nil {
 			return err
 		}
+		e.Force = *force
 		return NodeRm(e, fs.Arg(0))
 	}
 	var o NodeAddOpts
@@ -105,6 +107,7 @@ func NodeCommand(sub string, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.Force = *force
 	return NodeAdd(e, o)
 }
 
@@ -112,6 +115,7 @@ func NodeCommand(sub string, args []string) error {
 func UserCommand(sub string, args []string) error {
 	fs := flag.NewFlagSet("user "+sub, flag.ContinueOnError)
 	path := stateFlag(fs)
+	force := forceFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -122,6 +126,7 @@ func UserCommand(sub string, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.Force = *force
 	if sub == "add" {
 		return UserAdd(e, fs.Arg(0))
 	}
@@ -164,4 +169,8 @@ func AlertCommand(args []string) error {
 	}
 	tg := alert.Telegram{Token: strings.TrimSpace(string(b)), ChatID: *chat}
 	return AlertSet(e, tg, tg)
+}
+
+func forceFlag(fs *flag.FlagSet) *bool {
+	return fs.Bool("force", false, "отправить, даже если у координатора версия новее: network.json восстановлен из копии и так задумано")
 }

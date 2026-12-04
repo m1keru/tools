@@ -4,7 +4,9 @@ package admin
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"text/template"
@@ -18,10 +20,11 @@ var nodeShTemplate = template.Must(template.New("node.sh").Parse(nodeShTmpl))
 // NodeSh is what one run of the node installer needs.
 type NodeSh struct {
 	Node       string
-	Ports      []int    // every disguise port of the node
-	Candidates []int    // for --check on a new host: ports it may take
-	Init       []string // arguments for `ansibles node init`; empty on an update
-	Upload     string   // remote directory with ansibles, geoip.dat, geosite.dat
+	Ports      []int             // every disguise port of the node
+	Candidates []int             // for --check on a new host: ports it may take
+	Init       []string          // arguments for `ansibles node init`; empty on an update
+	Upload     string            // remote directory with ansibles, geoip.dat, geosite.dat
+	Sums       map[string]string // sha256 hex of each uploaded file, by its name there
 }
 
 func RenderNodeSh(v NodeSh) ([]byte, error) {
@@ -32,6 +35,9 @@ func RenderNodeSh(v NodeSh) ([]byte, error) {
 		"Candidates": joinInts(v.Candidates),
 		"Init":       shellWords(v.Init),
 		"Upload":     v.Upload,
+		"SumProgram": v.Sums["ansibles"],
+		"SumGeoip":   v.Sums["geoip.dat"],
+		"SumGeosite": v.Sums["geosite.dat"],
 	})
 	return b.Bytes(), err
 }
@@ -52,4 +58,9 @@ func shellWords(args []string) string {
 		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	return strings.Join(q, " ")
+}
+
+func sha256hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

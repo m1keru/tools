@@ -231,3 +231,6 @@ func validID(what, name, uuid string, seen map[string]bool) error {
 	}
 	return nil
 }
+
+// ValidName says whether s can name a node or a person.
+func ValidName(s string) bool { return nameRe.MatchString(s) }

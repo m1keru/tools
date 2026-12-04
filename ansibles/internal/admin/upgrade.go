@@ -39,17 +39,21 @@ func Upgrade(e Env, version string) error {
 		if err != nil {
 			return fmt.Errorf("%v: сначала scripts/build.sh", err)
 		}
+		sums := map[string]string{"ansibles": sha256hex(b)}
 		if _, err := e.SSH.Run(t, "cat > "+upload+"/ansibles", b); err != nil {
 			return err
 		}
-		script, err := RenderNodeSh(NodeSh{Node: n.Name, Upload: upload})
+		script, err := RenderNodeSh(NodeSh{Node: n.Name, Upload: upload, Sums: sums})
 		if err != nil {
 			return err
 		}
+		before := e.lastSeen(n.Name)
 		out, err := e.SSH.Run(t, Root(t, "bash -s -- --upgrade"), script)
 		e.Out.Write(out)
 		if err == nil {
-			err = e.waitSeen(n.Name, 0, version)
+			// A report from before the restart, or the same version string from
+			// another dirty build, proves nothing: the node must report anew.
+			err = e.waitSeen(n.Name, 0, version, before, 13)
 		}
 		if err != nil {
 			out, rerr := e.SSH.Run(t, Root(t, "bash -s -- --rollback"), script)

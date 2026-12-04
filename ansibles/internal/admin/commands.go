@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,7 @@ type Env struct {
 	Lookup      func(addr string) ([]string, error)
 	Dial        func(network, addr string) (net.Conn, error)
 	Sleep       func(time.Duration)
+	Force       bool // push even when the coordinator is ahead of this state
 }
 
 type NodeAddOpts struct {
@@ -63,7 +65,7 @@ func NodeAdd(e Env, o NodeAddOpts) error {
 			return fmt.Errorf("узел %s уже есть, с адресом %s", o.Name, n.Address)
 		}
 		e.say("%s уже в карте: продолжаю с запуска", o.Name)
-		return e.startNode(o.Name)
+		return e.finish(o.Name)
 	}
 	if err := e.checkAdd(o); err != nil {
 		return err
@@ -116,11 +118,13 @@ func NodeAdd(e Env, o NodeAddOpts) error {
 	if _, err := e.SSH.Run(t, "mkdir -p "+upload, nil); err != nil {
 		return err
 	}
+	sums := map[string]string{}
 	for dst, src := range map[string]string{"ansibles": "ansibles-linux-" + arch, "geoip.dat": "geoip.dat", "geosite.dat": "geosite.dat"} {
 		b, err := os.ReadFile(filepath.Join(e.Dist, src))
 		if err != nil {
 			return fmt.Errorf("%v: сначала scripts/build.sh", err)
 		}
+		sums[dst] = sha256hex(b)
 		if _, err := e.SSH.Run(t, "cat > "+upload+"/"+dst, b); err != nil {
 			return err
 		}
@@ -130,7 +134,7 @@ func NodeAdd(e Env, o NodeAddOpts) error {
 	if o.Coordinator {
 		init = append(init, "-coordinator")
 	}
-	install, err := RenderNodeSh(NodeSh{Node: o.Name, Ports: ports, Init: init, Upload: upload})
+	install, err := RenderNodeSh(NodeSh{Node: o.Name, Ports: ports, Init: init, Upload: upload, Sums: sums})
 	if err != nil {
 		return err
 	}
@@ -145,7 +149,21 @@ func NodeAdd(e Env, o NodeAddOpts) error {
 		return err
 	}
 
+	// The host may be anyone's: from it only its keys and disguises are
+	// taken, and those only on the ports it was given.
 	n := got.Node
+	n.Name, n.Role, n.Address, n.Coordinator, n.For = o.Name, o.Role, o.Address, o.Coordinator, netmap.ForAll
+	if !o.Coordinator {
+		n.CoordPin = ""
+	}
+	if len(n.Disguises) != len(ports) {
+		return fmt.Errorf("узел вернул %d маскировок вместо %d", len(n.Disguises), len(ports))
+	}
+	for i, d := range n.Disguises {
+		if d.Port != ports[i] {
+			return fmt.Errorf("узел вернул не те порты маскировок: %d вместо %d", d.Port, ports[i])
+		}
+	}
 	n.Upstreams = o.Upstreams
 	if o.EntriesOnly {
 		n.EntriesOnly, n.For = true, netmap.ForNodes
@@ -158,21 +176,42 @@ func NodeAdd(e Env, o NodeAddOpts) error {
 	if err := e.State.Map.Validate(); err != nil {
 		return err
 	}
-	if err := e.startNode(o.Name); err != nil {
-		return err
-	}
-	if o.Role == netmap.RoleEntry {
+	return e.finish(o.Name)
+}
+
+// finish lets an entry through the exits that admit entries only, then
+// starts the node: the entry reaches the coordinator through those exits.
+func (e Env) finish(name string) error {
+	n := e.State.Map.Node(name)
+	if n.Role == netmap.RoleEntry {
 		if err := e.refreshEntriesOnly(); err != nil {
 			return err
 		}
 	}
-	e.portHint(n)
+	if err := e.startNode(name); err != nil {
+		return err
+	}
+	e.portHint(*n)
 	return nil
 }
 
 func (e Env) checkAdd(o NodeAddOpts) error {
 	m := &e.State.Map
+	// Everything checkable here is checked before any host is touched.
+	if !netmap.ValidName(o.Name) {
+		return fmt.Errorf("имя узла %q: строчные латинские буквы и цифры, до 24", o.Name)
+	}
+	if _, err := netip.ParseAddr(o.Address); err != nil {
+		return fmt.Errorf("-addr %q: нужен IP-адрес", o.Address)
+	}
+	for _, up := range o.Upstreams {
+		if u := m.Node(up); u == nil || u.Role != netmap.RoleExit {
+			return fmt.Errorf("-upstream %s: такого выхода в карте нет", up)
+		}
+	}
 	switch {
+	case o.Coordinator && o.EntriesOnly:
+		return errors.New("координатор не может пускать только входы: к нему ходят все узлы")
 	case o.Role != netmap.RoleExit && o.Role != netmap.RoleEntry:
 		return fmt.Errorf("роль %q: exit или entry", o.Role)
 	case len(m.Nodes) == 0 && !(o.Role == netmap.RoleExit && o.Coordinator):
@@ -199,7 +238,8 @@ func (e Env) flags(name string, h Host, entriesOnly bool) string {
 	if entriesOnly {
 		var addrs []string
 		for _, n := range e.State.Map.Nodes {
-			if n.Role == netmap.RoleEntry {
+			// Entries come through it; the coordinator checks it from abroad.
+			if n.Role == netmap.RoleEntry || (n.Coordinator && n.Name != name) {
 				addrs = append(addrs, n.Address)
 			}
 		}
@@ -249,13 +289,20 @@ func (e Env) startNode(name string) error {
 	if err != nil {
 		return err
 	}
-	return e.waitSeen(name, e.State.Map.Version, "")
+	// Three minutes: the coordinator takes up to a minute to let a new node's
+	// credential in, and the node asks once a minute.
+	return e.waitSeen(name, e.State.Map.Version, "", time.Time{}, 18)
 }
 
 // sign raises both versions above what the coordinator has and signs them.
 func (e Env) sign() (netmap.Signed, netmap.Signed, error) {
 	mv, rv := e.coordVersions()
 	m, r := &e.State.Map, &e.State.Roster
+	if (mv > m.Version || rv > r.Version) && !e.Force {
+		return netmap.Signed{}, netmap.Signed{}, fmt.Errorf("у координатора карта %d и список людей %d, а в %s — %d и %d: файл старее сети "+
+			"(восстановлен из копии?), и отправка убрала бы узлы и людей, добавленных позже. Если так и задумано, повторите с -force",
+			mv, rv, e.StatePath, m.Version, r.Version)
+	}
 	m.Version, r.Version = max(m.Version, mv)+1, max(r.Version, rv)+1
 	if err := m.Validate(); err != nil {
 		return netmap.Signed{}, netmap.Signed{}, err
@@ -322,13 +369,14 @@ func (e Env) push() error {
 	return nil
 }
 
-// waitSeen waits up to two minutes for the coordinator to see the node on
-// the given map version, or, with version "", running that program version.
-func (e Env) waitSeen(name string, mapVersion int64, version string) error {
-	for i := 0; i < 13; i++ {
+// waitSeen waits, tries × 10 s, for a report from the node that came after
+// `after` (by the coordinator's clock), on at least mapVersion and, unless
+// version is "", running that program version.
+func (e Env) waitSeen(name string, mapVersion int64, version string, after time.Time, tries int) error {
+	for i := 0; i < tries; i++ {
 		if st, err := e.coordStatus(); err == nil {
 			for _, n := range st.Nodes {
-				if n.Node == name && n.MapVersion >= mapVersion && (version == "" || n.Version == version) {
+				if n.Node == name && n.LastSeen.After(after) && n.MapVersion >= mapVersion && (version == "" || n.Version == version) {
 					e.say("%s на связи с координатором", name)
 					return nil
 				}
@@ -336,7 +384,18 @@ func (e Env) waitSeen(name string, mapVersion int64, version string) error {
 		}
 		e.Sleep(10 * time.Second)
 	}
-	return fmt.Errorf("узел %s не вышел на связь с координатором за 2 минуты: смотрите журнал службы ansibles на нём", name)
+	return fmt.Errorf("узел %s не вышел на связь с координатором за %d с: смотрите журнал службы ansibles на нём", name, tries*10)
+}
+
+// lastSeen is when the coordinator last heard from the node, by its clock.
+func (e Env) lastSeen(name string) time.Time {
+	st, _ := e.coordStatus()
+	for _, n := range st.Nodes {
+		if n.Node == name {
+			return n.LastSeen
+		}
+	}
+	return time.Time{}
 }
 
 // refreshEntriesOnly gives exits that let in entries only the current list
@@ -494,9 +553,25 @@ func AlertSet(e Env, tg alert.Telegram, s alert.Sender) error {
 	if err := e.State.Save(e.StatePath); err != nil {
 		return err
 	}
-	// shortcut: exits get the bot when they are added; push it to running
-	// exits (seed and restart) when the bot is set after them.
-	e.say("бот сохранён; выходы получат его при node add")
+	// Exits read the bot at every alert, so running ones need no restart.
+	b, err := json.Marshal(tg)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, n := range e.State.Map.Nodes {
+		if n.Role != netmap.RoleExit {
+			continue // entries never get the bot
+		}
+		t := target(e.State.Hosts[n.Name])
+		if _, err := e.SSH.Run(t, Root(t, remote+" node telegram"), b); err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", n.Name, err))
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("бот сохранён, но не дошёл до выходов:\n%s", strings.Join(failed, "\n"))
+	}
+	e.say("бот сохранён и разложен по выходам")
 	return nil
 }
 

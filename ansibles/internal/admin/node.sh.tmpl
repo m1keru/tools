@@ -27,6 +27,10 @@ TCP_PORTS='{{.Ports}}'
 CANDIDATES='{{.Candidates}}'
 UDP_PORTS=''
 UPLOAD='{{.Upload}}'
+# sha256 of each uploaded file, computed on the laptop.
+SUM_ansibles='{{.SumProgram}}'
+SUM_geoip_dat='{{.SumGeoip}}'
+SUM_geosite_dat='{{.SumGeosite}}'
 INIT_ARGS=({{.Init}})
 # The overrides exist for the installer's own tests.
 INITD="${ANSIBLES_INITD_DIR:-/etc/init.d}/$UNIT"
@@ -133,6 +137,27 @@ svc_log() {
   fi
 }
 
+# stage FILE...: the upload lies in /tmp, written by the login user, so
+# anyone on the host could have swapped it. Root takes its own copy into a
+# directory only root can write, and uses it only if it matches the sum
+# computed on the laptop.
+STAGE=""
+stage() {
+  if [ -z "$STAGE" ]; then
+    STAGE="$(mktemp -d)"
+    trap 'rm -rf "$STAGE"' EXIT
+  fi
+  local f want got var
+  for f in "$@"; do
+    var="SUM_${f//./_}"
+    want="${!var}"
+    [ -f "$UPLOAD/$f" ] || die "no $f in $UPLOAD"
+    cp "$UPLOAD/$f" "$STAGE/$f"
+    got="$(sha256sum "$STAGE/$f" | cut -d' ' -f1)"
+    [ -n "$want" ] && [ "$want" = "$got" ] || die "$f: checksum $got does not match the laptop's ${want:-(none)}"
+  done
+}
+
 # svc_up: restart and say whether the service stayed up.
 svc_up() {
   svc_restart
@@ -154,6 +179,7 @@ main() {
       --start) mode=start ;;
       --upgrade) mode=upgrade ;;
       --rollback) mode=rollback ;;
+      --verify-upload) mode=verify ;;
       --uninstall) mode=uninstall ;;
       --open-firewall) firewall=yes ;;
       --from)
@@ -179,6 +205,11 @@ main() {
   fi
 
   case "$mode" in
+    verify)
+      stage ansibles
+      say "upload verified"
+      exit 0
+      ;;
     uninstall)
       if [ "$INIT" = systemd ]; then
         systemctl disable --now "$UNIT" 2>/dev/null || true
@@ -201,12 +232,9 @@ main() {
       exit 0
       ;;
     upgrade)
-      [ -f "$UPLOAD/ansibles" ] || die "no program in $UPLOAD"
+      stage ansibles
       cp -p "$PREFIX/bin/ansibles" "$PREFIX/bin/ansibles.prev"
-      install -m 0755 "$UPLOAD/ansibles" "$PREFIX/bin/ansibles"
-      for f in geoip.dat geosite.dat; do
-        if [ -f "$UPLOAD/$f" ]; then install -m 0644 "$UPLOAD/$f" "$PREFIX/share/$f"; fi
-      done
+      install -m 0755 "$STAGE/ansibles" "$PREFIX/bin/ansibles"
       svc_up || die "$UNIT did not start on the new program; run --rollback"
       say "node {{.Node}} runs $("$PREFIX/bin/ansibles" version)"
       exit 0
@@ -360,14 +388,14 @@ main() {
   # A fresh node takes the program from the upload; a node that has one is
   # changed only by --upgrade.
   if [ ! -x "$PREFIX/bin/ansibles" ]; then
-    [ -f "$UPLOAD/ansibles" ] || die "no program in $UPLOAD"
-    install -m 0755 "$UPLOAD/ansibles" "$PREFIX/bin/ansibles"
+    stage ansibles
+    install -m 0755 "$STAGE/ansibles" "$PREFIX/bin/ansibles"
   fi
   local f
   for f in geoip.dat geosite.dat; do
     if [ ! -f "$PREFIX/share/$f" ]; then
-      [ -f "$UPLOAD/$f" ] || die "no $f in $UPLOAD"
-      install -m 0644 "$UPLOAD/$f" "$PREFIX/share/$f"
+      stage "$f"
+      install -m 0644 "$STAGE/$f" "$PREFIX/share/$f"
     fi
   done
 
